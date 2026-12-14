@@ -20,6 +20,7 @@ The engine handles rendering, multi-layer JSON maps, camera and view fitting, A*
 - [Architecture](#architecture)
 - [Tests](#tests)
 - [Performance](#performance)
+- [Benchmarks and stress test](#benchmarks-and-stress-test)
 - [What changed from the previous version](#what-changed-from-the-previous-version)
 - [Roadmap](#roadmap)
 
@@ -122,6 +123,7 @@ Other scripts, run from the repository root:
 │       │   └── editor/         # LevelEditor
 │       ├── examples/starter/   # Small starter game using the engine source (npm run example)
 │       ├── test/               # Vitest unit tests
+│       ├── benchmark/          # algorithm benchmark, rendering stress test, results
 │       └── README.md           # full engine API guide
 ├── apps/
 │   └── demo/                   # the dungeon game
@@ -273,6 +275,44 @@ There are 61 unit tests (Vitest) in `packages/engine/test`:
 - Per-frame JavaScript time dropped from about 2.1 ms to about 0.7 ms. Lighting and fog only recalculate when something changes.
 - The frame rate is not capped at 60, and Dev Tools shows the real FPS.
 
+## Benchmarks and stress test
+
+Measured on 13 December 2026 on a 4-core cloud machine with no GPU, in Node (V8) and headless Chromium. The full write-up, with method and all numbers, is in [`packages/engine/benchmark/results.md`](packages/engine/benchmark/results.md).
+
+```bash
+cd packages/engine
+npm run bench          # algorithm benchmark (BENCH_SIZES=50,100 for a quick run)
+npm run bench:render   # rendering stress test page; open the printed address in a browser
+```
+
+**Algorithms (milliseconds, random maps with 18% walls):**
+
+| Map | A\* across the map | A\* short (~30 cells) | FOV r8 raycast / shadowcast | Lighting 10 / 20 / 50 lights | Flood fill (400 limit) |
+|---|---|---|---|---|---|
+| 50×50 | 5–6 | 0.7 | 0.7–0.9 / 0.2–0.35 | 4–5 / 9 / 21 | 0.3–0.4 |
+| 100×100 | 15–19 | 1.0 | 0.6 / 0.1 | 5–6 / 9 / 23–24 | 0.25 |
+| 200×200 | 120–144 | 4.7–4.8 | 0.6–0.9 / 0.13–0.18 | 5 / 9–10 / 22–26 | 0.3–0.4 |
+| 500×500 | 1,850–2,140 | 57–59 | 0.6–0.8 / 0.16–0.2 | 6–7 / 11–14 / 28–34 | 0.24–0.32 |
+| 1000×1000 (Node only) | ~16,500 | ~480 | 0.9 / 0.16 | 9 / 16 / 37 | 0.5 |
+
+- Up to about 100×100 everything fits in a 60 FPS frame, except a full cross-map A\* search, which runs once per click.
+- At 500×500 and above, A\* is the bottleneck. Each light costs about 0.45 ms per recompute, so about 20 lights can move every frame.
+- The demo maps (30×30 and 48×30) are far inside every limit.
+
+**Rendering (PixiJS 8, software WebGL, 1280×720):**
+
+| Scenario | FPS | Engine CPU / frame |
+|---|---|---|
+| 50² → 200² map, no light | 48 → 42 | 0.2 ms |
+| 1000² map, no light | 8.5 | 0.2 ms |
+| 200² map, 1 moving light | 10 | 34 ms (31 ms fog) |
+| 100 → 10,000 moving sprites (100² map) | 46 → 40 | 0.24 → 0.94 ms |
+| 1 / 10 / 20 / 50 moving lights (100² map) | 34 / 31 / 26 / 19 | 3.6 / 10 / 13 / 31 ms |
+
+Tile and entity drawing is viewport-culled, so engine CPU stays flat as the map grows. The bottleneck found is Fog of War, which still redraws every map cell when fog changes. Drawing only the cells in view (tried in the test page, not yet in the engine) took a 1000² map with a moving light from 0.4 fps to 44 fps.
+
+![Rendering stress test page after a run](packages/engine/benchmark/render-stress-screenshot.png)
+
 ## What changed from the previous version
 
 | Before | Now |
@@ -297,6 +337,7 @@ The dialogue, NPC AI, save/load and audio systems from the older `develop` branc
 
 ## Roadmap
 
+- Cull Fog of War to the view, use a binary heap for the A\* open list, and use shadowcasting for lights (see the benchmark results)
 - Bring back dialogue, NPC AI, save/load and audio as engine systems
 - Background music
 - A redesigned level 1
